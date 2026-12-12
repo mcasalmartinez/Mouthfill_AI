@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icono: arco de manómetro con zona verde y burbuja -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Pista del arco -->
+    <path
+        android:pathData="M36.7,74 A24,24 0 1,1 71.3,74"
+        android:strokeColor="#334E73"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <!-- Zona ideal -->
+    <path
+        android:pathData="M54,30 A24,24 0 0,1 74.8,42"
+        android:strokeColor="#2EE59D"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <!-- Valor -->
+    <path
+        android:pathData="M36.7,74 A24,24 0 0,1 54,30"
+        android:strokeColor="#2EC5FF"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <!-- Burbuja central -->
+    <path
+        android:pathData="M54,47 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0"
+        android:fillColor="#E8F1FA" />
+    <path
+        android:pathData="M51,44 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0"
+        android:fillColor="#2EC5FF" />
+</vector>

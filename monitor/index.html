@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PresostatoAI · Monitor</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #181b21; --line: #2a2f38; --text: #e6e8eb;
+    --muted: #8b93a1; --accent: #3fa7ff; --ok: #3ecf8e; --warn: #f5a524; --err: #ff5d5d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 20px;
+           border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  h1 { font-size: 17px; margin: 0 auto 0 0; font-weight: 600; }
+  #estado { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  #estado::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  #estado.on::before { background: var(--ok); }
+  #estado.err::before { background: var(--err); }
+  button, select { font: inherit; color: var(--text); background: var(--panel);
+           border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primario { background: var(--accent); border-color: var(--accent); color: #fff; }
+  main { padding: 20px; display: grid; gap: 16px; }
+  .tarjetas { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 16px; }
+  .tarjeta { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .etq { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .valor { font-size: 28px; font-variant-numeric: tabular-nums; margin-top: 4px; }
+  .grande .valor { font-size: 48px; font-weight: 600; color: var(--accent); }
+  .grafica { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+             padding: 12px; height: 420px; position: relative; }
+  canvas { width: 100%; height: 100%; display: block; }
+  .controles { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .controles .sep { flex: 1; }
+  #log { font: 12px/1.5 ui-monospace, Consolas, monospace; color: var(--muted);
+         background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+         padding: 10px 12px; height: 110px; overflow-y: auto; white-space: pre; }
+  #aviso { background: #3a2a10; border: 1px solid var(--warn); color: #ffd79a;
+           border-radius: 8px; padding: 10px 14px; display: none; }
+  .calib-fila { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  input.num { width: 70px; font: inherit; color: var(--text); background: var(--bg);
+           border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  .calib-fila input { width: 90px; font: inherit; color: var(--text); background: var(--bg);
+           border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  @media (max-width: 800px) { .tarjetas { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>PresostatoAI · Monitor HX710B</h1>
+  <span id="estado">Desconectado</span>
+  <button id="btnConectar" class="primario">Conectar</button>
+</header>
+
+<main>
+  <div id="aviso">Este navegador no soporta Web Serial. Abre esta página con <b>Microsoft Edge</b> o <b>Google Chrome</b>.</div>
+
+  <section class="tarjetas">
+    <div class="tarjeta grande"><div class="etq">Presión (mbar)</div><div class="valor" id="vMbar">—</div>
+      <div class="etq" id="vMbarMax" style="margin-top:6px;text-transform:none">Máx: —</div></div>
+    <div class="tarjeta"><div class="etq">Delta (cuentas)</div><div class="valor" id="vDelta">—</div></div>
+    <div class="tarjeta"><div class="etq">Mín / Máx (cuentas)</div><div class="valor" id="vMinMax" style="font-size:20px">—</div></div>
+    <div class="tarjeta"><div class="etq">Crudo · Lecturas/s</div><div class="valor" style="font-size:20px"><span id="vCrudo">—</span> · <span id="vRate">—</span></div></div>
+  </section>
+
+  <section class="tarjeta calib">
+    <div class="etq">Calibración</div>
+    <div class="calib-fila">
+      <span>Delta</span>
+      <input id="inDelta" type="number" step="1" style="width:130px" placeholder="cuentas">
+      <button id="btnUsarMax">Usar máx (<span id="cMax">—</span>)</button>
+      <button id="btnUsarAct">Usar actual</button>
+      <span>=</span>
+      <input id="inMbar" type="number" step="0.1" value="25"> <span>mbar</span>
+      <button id="btnCalibrar" class="primario">Asociar</button>
+      <button id="btnBorrarCal">Borrar calibración</button>
+    </div>
+    <div class="etq" id="cEstado" style="text-transform:none;margin-top:8px">Sin calibrar: escribe un Delta (o pulsa «Usar máx» / «Usar actual»), los mbar que le corresponden y pulsa «Asociar».</div>
+  </section>
+
+  <div class="controles">
+    <button id="btnTara" disabled>Tara (poner a cero)</button>
+    <button id="btnPausa" disabled>Pausar</button>
+    <button id="btnMinMax">Reiniciar mín/máx</button>
+    <span class="sep"></span>
+    <label class="etq" for="inMedia">Media de</label>
+    <input id="inMedia" type="number" min="1" max="1000" step="1" value="10" class="num">
+    <span class="etq" style="text-transform:none">lecturas <span id="vBloque"></span></span>
+    <label class="etq" for="selVentana" style="margin-left:12px">Ventana</label>
+    <select id="selVentana">
+      <option value="10">10 s</option>
+      <option value="30" selected>30 s</option>
+      <option value="60">1 min</option>
+      <option value="300">5 min</option>
+    </select>
+    <button id="btnCSV">Descargar CSV</button>
+  </div>
+
+  <div class="grafica"><canvas id="cv"></canvas></div>
+
+  <div id="log"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmt = n => n.toLocaleString('es-ES');
+const datos = [];            // {t, crudo, delta}
+const MAX_PUNTOS = 20000;
+let puerto = null, lector = null, escritor = null;
+let pausado = false;
+let min = Infinity, max = -Infinity;
+const tiempos = [];          // marcas para calcular lecturas/s
+const bloque = [];           // lecturas pendientes de promediar
+
+// Nº de lecturas por media (se recuerda en el navegador)
+const nMedia = () => Math.max(1, Math.min(1000, parseInt($('inMedia').value) || 1));
+$('inMedia').value = localStorage.getItem('presostato.media') || 10;
+$('inMedia').onchange = () => {
+  $('inMedia').value = nMedia();
+  localStorage.setItem('presostato.media', nMedia());
+  bloque.length = 0;
+  log(`Media de ${nMedia()} lecturas`);
+};
+
+// Calibración: mbar = delta * factor (cero = tara). Se guarda en el navegador.
+let factor = parseFloat(localStorage.getItem('presostato.factor')) || null;
+const aMbar = d => factor ? d * factor : null;
+const fmtMbar = v => v == null ? '—' : v.toFixed(2);
+
+function mostrarCalib() {
+  if (factor) {
+    const ref = localStorage.getItem('presostato.ref');
+    $('cEstado').textContent = `Calibrado: 1 mbar = ${fmt(Math.round(1 / factor))} cuentas` +
+      (ref ? ` (referencia ${ref})` : '') + '. Recuerda hacer Tara sin presión antes de medir.';
+  } else {
+    $('cEstado').textContent = 'Sin calibrar: escribe un Delta (o pulsa «Usar máx» / «Usar actual»), los mbar que le corresponden y pulsa «Asociar».';
+    $('vMbar').textContent = '—';
+    $('vMbarMax').textContent = 'Máx: —';
+  }
+}
+mostrarCalib();
+
+$('btnUsarMax').onclick = () => { if (max > -Infinity) $('inDelta').value = max; };
+$('btnUsarAct').onclick = () => { if (datos.length) $('inDelta').value = datos[datos.length - 1].delta; };
+
+$('btnCalibrar').onclick = () => {
+  const delta = parseFloat($('inDelta').value);
+  const mbar = parseFloat($('inMbar').value);
+  if (!(delta > 0)) { log('Calibración: escribe un Delta positivo (o usa el máximo / el actual).'); return; }
+  if (!(mbar > 0)) { log('Calibración: escribe los mbar del manómetro.'); return; }
+  factor = mbar / delta;
+  localStorage.setItem('presostato.factor', factor);
+  localStorage.setItem('presostato.ref', `${fmt(delta)} cuentas = ${mbar} mbar, ${new Date().toLocaleString()}`);
+  log(`Calibrado: ${fmt(delta)} cuentas = ${mbar} mbar → factor ${factor.toExponential(4)} mbar/cuenta`);
+  mostrarCalib();
+  if (max > -Infinity) $('vMbarMax').textContent = `Máx: ${fmtMbar(aMbar(max))} mbar`;
+};
+
+$('btnBorrarCal').onclick = () => {
+  factor = null;
+  localStorage.removeItem('presostato.factor');
+  localStorage.removeItem('presostato.ref');
+  log('Calibración borrada');
+  mostrarCalib();
+};
+
+if (!('serial' in navigator)) {
+  $('aviso').style.display = 'block';
+  $('btnConectar').disabled = true;
+}
+
+function log(msg) {
+  const el = $('log');
+  const h = new Date().toLocaleTimeString();
+  el.textContent += `[${h}] ${msg}\n`;
+  if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-15000);
+  el.scrollTop = el.scrollHeight;
+}
+
+function estado(txt, cls) {
+  const e = $('estado');
+  e.textContent = txt;
+  e.className = cls || '';
+}
+
+
+$('btnConectar').onclick = async () => {
+  if (puerto) return desconectar();
+  try {
+    puerto = await navigator.serial.requestPort();
+    await puerto.open({ baudRate: 115200 });
+    // DTR y RTS a 0: en el USB nativo de la ESP32-C6 estas líneas controlan
+    // RESET y BOOT; activarlas puede reiniciar la placa o dejarla en modo descarga.
+    await puerto.setSignals({ dataTerminalReady: false, requestToSend: false });
+    const info = puerto.getInfo();
+    log(`Puerto USB VID=${(info.usbVendorId ?? 0).toString(16)} PID=${(info.usbProductId ?? 0).toString(16)}`);
+    if (info.usbVendorId && info.usbVendorId !== 0x303a)
+      log('Aviso: este puerto no parece la ESP32-C6 (VID 303a). ¿Elegiste COM7?');
+    estado('Conectado', 'on');
+    $('btnConectar').textContent = 'Desconectar';
+    $('btnConectar').classList.remove('primario');
+    $('btnTara').disabled = false;
+    $('btnPausa').disabled = false;
+    log('Puerto abierto');
+    leer();
+  } catch (e) {
+    log('Error al conectar: ' + e.message);
+    estado('Error', 'err');
+    puerto = null;
+  }
+};
+
+async function desconectar() {
+  try { await lector?.cancel(); } catch {}
+  try { escritor?.releaseLock(); } catch {}
+  try { await puerto?.close(); } catch {}
+  puerto = lector = escritor = null;
+  estado('Desconectado');
+  $('btnConectar').textContent = 'Conectar';
+  $('btnConectar').classList.add('primario');
+  $('btnTara').disabled = true;
+  $('btnPausa').disabled = true;
+  log('Puerto cerrado');
+}
+
+async function leer() {
+  const dec = new TextDecoderStream();
+  const cierre = puerto.readable.pipeTo(dec.writable).catch(() => {});
+  lector = dec.readable.getReader();
+  let buf = '';
+  let bytes = 0, avisado = false;
+  const vigilante = setTimeout(() => {
+    if (bytes === 0) log('No llega ningún dato en 3 s. Pulsa RESET en la placa (sin BOOT) y vuelve a conectar.');
+  }, 3000);
+  try {
+    while (true) {
+      const { value, done } = await lector.read();
+      if (done) break;
+      if (!avisado) { log('Recibiendo datos de la placa'); avisado = true; }
+      bytes += value.length;
+      buf += value;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        procesar(buf.slice(0, i).trim());
+        buf = buf.slice(i + 1);
+      }
+    }
+  } catch (e) {
+    log('Lectura interrumpida: ' + e.message);
+  }
+  clearTimeout(vigilante);
+  await cierre;
+  if (puerto) desconectar();
+}
+
+function procesar(linea) {
+  if (!linea) return;
+  const m = linea.match(/Crudo:\s*(-?\d+)\s*\|\s*Delta:\s*(-?\d+)/);
+  if (!m) {
+    log(linea);
+    if (/wait usb download/i.test(linea))
+      log('⚠ La placa está en MODO DESCARGA. Pulsa RESET (sin BOOT) y vuelve a conectar.');
+    return;
+  }
+  const t = performance.now() / 1000;
+
+  tiempos.push(t);
+  while (tiempos.length && t - tiempos[0] > 2) tiempos.shift();
+
+  if (pausado) return;
+
+  // Media por bloques: se acumulan N lecturas y se muestra su promedio
+  bloque.push({ crudo: +m[1], delta: +m[2] });
+  const N = nMedia();
+  $('vBloque').textContent = N > 1 ? `${bloque.length}/${N}` : '';
+  if (bloque.length < N) return;
+  const crudo = Math.round(bloque.reduce((s, b) => s + b.crudo, 0) / bloque.length);
+  const delta = Math.round(bloque.reduce((s, b) => s + b.delta, 0) / bloque.length);
+  bloque.length = 0;
+
+  datos.push({ t, crudo, delta, fecha: Date.now() });
+  if (datos.length > MAX_PUNTOS) datos.shift();
+  if (delta < min) min = delta;
+  if (delta > max) max = delta;
+
+  $('vDelta').textContent = fmt(delta);
+  $('vCrudo').textContent = fmt(crudo);
+  $('vMinMax').textContent = `${fmt(min)} / ${fmt(max)}`;
+  $('cMax').textContent = fmt(max);
+  if (factor) {
+    $('vMbar').textContent = fmtMbar(aMbar(delta));
+    $('vMbarMax').textContent = `Máx: ${fmtMbar(aMbar(max))} mbar`;
+  }
+}
+
+$('btnTara').onclick = async () => {
+  if (!puerto?.writable) return;
+  escritor = puerto.writable.getWriter();
+  await escritor.write(new TextEncoder().encode('t'));
+  escritor.releaseLock(); escritor = null;
+  log('Tara solicitada (mín/máx reiniciados)');
+  reiniciarMinMax();
+  bloque.length = 0;
+};
+
+$('btnPausa').onclick = () => {
+  pausado = !pausado;
+  $('btnPausa').textContent = pausado ? 'Reanudar' : 'Pausar';
+};
+
+function reiniciarMinMax() {
+  min = Infinity; max = -Infinity;
+  $('vMinMax').textContent = '—';
+  $('cMax').textContent = '—';
+  $('vMbarMax').textContent = 'Máx: —';
+}
+$('btnMinMax').onclick = reiniciarMinMax;
+
+$('btnCSV').onclick = () => {
+  const filas = ['fecha_iso,crudo,delta,mbar',
+    ...datos.map(d => `${new Date(d.fecha).toISOString()},${d.crudo},${d.delta},${factor ? (d.delta * factor).toFixed(3) : ''}`)];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([filas.join('\n')], { type: 'text/csv' }));
+  a.download = `presostato_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
+  a.click();
+};
+
+// ---------- Gráfica ----------
+const cv = $('cv'), ctx = cv.getContext('2d');
+
+function escalaBonita(lo, hi) {
+  const rango = hi - lo || 1;
+  const paso0 = rango / 5;
+  const mag = 10 ** Math.floor(Math.log10(paso0));
+  const paso = [1, 2, 2.5, 5, 10].map(k => k * mag).find(p => p >= paso0);
+  return { lo: Math.floor(lo / paso) * paso, hi: Math.ceil(hi / paso) * paso, paso };
+}
+
+function dibujar() {
+  const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  const css = getComputedStyle(document.documentElement);
+  const cLinea = css.getPropertyValue('--line').trim(), cMuted = css.getPropertyValue('--muted').trim();
+  const cAccent = css.getPropertyValue('--accent').trim();
+
+  const ventana = +$('selVentana').value;
+  const ahora = pausado && datos.length ? datos[datos.length - 1].t : performance.now() / 1000;
+  const t0 = ahora - ventana;
+  const vis = datos.filter(d => d.t >= t0);
+
+  const izq = 90, der = 12, arr = 10, abj = 26;
+  const pw = W - izq - der, ph = H - arr - abj;
+
+  // Con calibración la gráfica va en mbar; sin ella, en cuentas
+  const val = d => factor ? d.delta * factor : d.delta;
+  const etiqueta = v => factor ? `${+v.toFixed(2)} mbar` : fmt(Math.round(v));
+  const minRango = factor ? 1 : 200;
+  let lo = 0, hi = 0;
+  for (const d of vis) { const v = val(d); if (v < lo) lo = v; if (v > hi) hi = v; }
+  if (hi - lo < minRango) { hi += minRango / 2; lo -= minRango / 2; }
+  const e = escalaBonita(lo, hi);
+  const y = v => arr + ph - (v - e.lo) / (e.hi - e.lo) * ph;
+  const x = t => izq + (t - t0) / ventana * pw;
+
+  ctx.font = '12px system-ui, sans-serif';
+  ctx.lineWidth = 1;
+  // Rejilla horizontal
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (let v = e.lo; v <= e.hi + e.paso / 2; v += e.paso) {
+    const yy = Math.round(y(v)) + .5;
+    ctx.strokeStyle = cLinea; ctx.beginPath(); ctx.moveTo(izq, yy); ctx.lineTo(W - der, yy); ctx.stroke();
+    ctx.fillStyle = cMuted; ctx.fillText(etiqueta(v), izq - 8, yy);
+  }
+  // Línea de cero
+  if (e.lo < 0 && e.hi > 0) {
+    ctx.strokeStyle = cMuted; ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(izq, y(0)); ctx.lineTo(W - der, y(0)); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // Eje de tiempo
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = cMuted;
+  const pasoT = ventana <= 10 ? 2 : ventana <= 30 ? 5 : ventana <= 60 ? 10 : 60;
+  for (let s = 0; s <= ventana; s += pasoT) {
+    ctx.fillText(s === 0 ? 'ahora' : `-${s}s`, x(ahora - s), arr + ph + 8);
+  }
+  // Serie
+  if (vis.length > 1) {
+    ctx.strokeStyle = cAccent; ctx.lineWidth = 2; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    vis.forEach((d, i) => i ? ctx.lineTo(x(d.t), y(val(d))) : ctx.moveTo(x(d.t), y(val(d))));
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = cMuted; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(puerto ? 'Esperando lecturas…' : 'Pulsa «Conectar» y elige el puerto de la ESP32-C6',
+                 izq + pw / 2, arr + ph / 2);
+  }
+
+  $('vRate').textContent = tiempos.length > 1
+    ? (tiempos.length / (tiempos[tiempos.length - 1] - tiempos[0] || 1)).toFixed(1) : '—';
+  requestAnimationFrame(dibujar);
+}
+requestAnimationFrame(dibujar);
+</script>
+</body>
+</html>

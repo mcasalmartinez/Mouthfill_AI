@@ -1,4 +1,4 @@
-# Mouthfill AI
+# MouthfillAI
 
 Sistema de medición de presión para entrenar el **mouthfill a presión constante** (apnea): sensor de presión en una ESP32-C6, app Android por Bluetooth y monitor web para PC.
 
@@ -15,7 +15,7 @@ Sistema de medición de presión para entrenar el **mouthfill a presión constan
 - `src/` — firmware (PlatformIO, plataforma pioarduino). Entornos: `esp32-c6` (producción), `diag` (HX710B), `i2c` (escáner I2C).
 - `monitor/index.html` — monitor web (Web Serial, Edge/Chrome).
 - `android/` — app Android (Kotlin + Compose, BLE). Compilar con `gradlew assembleDebug`.
-- `CHANGELOG.md` — historial de cambios con versión x.y.z.n.
+- `CHANGELOG.md` — historial de cambios (versión AAAA.MM.DD.n).
 
 ## Firmware
 ```

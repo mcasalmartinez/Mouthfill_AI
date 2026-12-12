@@ -222,7 +222,7 @@ fun Manometro(
         if (valor != null && anim > 0.05f) {
             val sweep = ang(anim) - ini
             drawArc(color.copy(alpha = 0.26f), ini, sweep, false, tl, sz, style = Stroke(grosor + 12.dp.toPx(), cap = StrokeCap.Round))
-            drawArc(color, ini, sweep, false, tl, sz, style = Stroke(grosor * 0.5f, cap = StrokeCap.Round))
+            drawArc(color, ini, sweep, false, tl, sz, style = Stroke(grosor * 0.75f, cap = StrokeCap.Round))
         }
         // Indicador
         if (valor != null) {
@@ -475,6 +475,100 @@ fun Tendencia(valores: List<Float>, modifier: Modifier = Modifier) {
         valores.forEachIndexed { i, v ->
             drawCircle(colorPct(v).copy(alpha = 0.3f), 8.dp.toPx(), Offset(x(i), y(v)))
             drawCircle(colorPct(v), 4.dp.toPx(), Offset(x(i), y(v)))
+        }
+    }
+}
+
+/** Eje X compacto: acumula el tiempo real entre muestras, colapsando los huecos (descansos) */
+private fun ejeSesion(pts: List<com.presostatoai.mouthfill.PuntoSes>): FloatArray {
+    val xs = FloatArray(pts.size)
+    var acc = 0f
+    for (i in pts.indices) {
+        if (i > 0) acc += (pts[i].t - pts[i - 1].t).coerceAtMost(1000L).toFloat()
+        xs[i] = acc
+    }
+    return xs
+}
+
+/** Gráfica de toda la sesión: zona, tramos que no puntúan (recarga/gracia) y línea coloreada por estado */
+@Composable
+fun GraficaSesion(
+    pts: List<com.presostatoai.mouthfill.PuntoSes>,
+    escalaMax: Float,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier) {
+        if (pts.size < 2) return@Canvas
+        val w = size.width
+        val h = size.height
+        val maxV = maxOf(escalaMax, pts.maxOf { it.v } * 1.1f)
+        fun y(v: Float) = h * (1f - (v / maxV).coerceIn(0f, 1f))
+        val xs = ejeSesion(pts)
+        val total = xs.last().coerceAtLeast(1f)
+        fun x(i: Int) = w * xs[i] / total
+
+        // Banda de zona
+        val banda = Path()
+        pts.forEachIndexed { i, p -> if (i == 0) banda.moveTo(x(i), y(p.zmax)) else banda.lineTo(x(i), y(p.zmax)) }
+        for (i in pts.indices.reversed()) banda.lineTo(x(i), y(pts[i].zmin))
+        banda.close()
+        drawPath(banda, C.Zona.copy(alpha = 0.16f))
+
+        // Tramos que no puntúan
+        var i = 0
+        while (i < pts.size) {
+            if (!pts[i].cuenta) {
+                var j = i
+                while (j + 1 < pts.size && !pts[j + 1].cuenta) j++
+                drawRect(Color.White.copy(alpha = 0.07f), Offset(x(i), 0f), Size((x(j) - x(i)).coerceAtLeast(2f), h))
+                drawLine(C.Tenue.copy(alpha = 0.5f), Offset(x(i), 0f), Offset(x(i), h), 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+                i = j + 1
+            } else i++
+        }
+
+        // Pulso: línea fina rosa, escala propia (40–180 lpm)
+        if (pts.count { it.hr > 0 } > 3) {
+            fun yh(hr: Int) = h * (1f - ((hr - 40f) / 140f).coerceIn(0f, 1f))
+            for (k in 1 until pts.size) {
+                if (pts[k].hr > 0 && pts[k - 1].hr > 0)
+                    drawLine(Color(0xFFFF5C7A).copy(alpha = 0.55f), Offset(x(k - 1), yh(pts[k - 1].hr)), Offset(x(k), yh(pts[k].hr)), 1.2.dp.toPx())
+            }
+        }
+
+        // Línea coloreada por estado
+        for (k in 1 until pts.size) {
+            val p = pts[k]
+            val col = when {
+                !p.cuenta -> C.Tenue
+                p.v < p.zmin -> C.Bajo
+                p.v > p.zmax -> C.Alto
+                else -> C.Zona
+            }
+            drawLine(col, Offset(x(k - 1), y(pts[k - 1].v)), Offset(x(k), y(p.v)), 2.4.dp.toPx(), cap = StrokeCap.Round)
+        }
+    }
+}
+
+/** Barra de tiempo con segmentos por debajo / en zona / por encima */
+@Composable
+fun BarraTiempo(pts: List<com.presostatoai.mouthfill.PuntoSes>, modifier: Modifier = Modifier) {
+    val validos = pts.filter { it.cuenta }
+    if (validos.isEmpty()) return
+    val bajo = validos.count { it.v < it.zmin }.toFloat()
+    val alto = validos.count { it.v > it.zmax }.toFloat()
+    val dentro = validos.size - bajo - alto
+    val n = validos.size.toFloat()
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().height(14.dp).clip(CircleShape)) {
+            if (bajo > 0) Box(Modifier.weight(bajo).fillMaxSize().background(C.Bajo))
+            if (dentro > 0) Box(Modifier.weight(dentro).fillMaxSize().background(C.Zona))
+            if (alto > 0) Box(Modifier.weight(alto).fillMaxSize().background(C.Alto))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("▼ Bajo ${"%.0f".format(bajo * 100 / n)}%", color = C.Bajo, style = MaterialTheme.typography.labelMedium)
+            Text("● Zona ${"%.0f".format(dentro * 100 / n)}%", color = C.Zona, style = MaterialTheme.typography.labelMedium)
+            Text("▲ Alto ${"%.0f".format(alto * 100 / n)}%", color = C.Alto, style = MaterialTheme.typography.labelMedium)
         }
     }
 }

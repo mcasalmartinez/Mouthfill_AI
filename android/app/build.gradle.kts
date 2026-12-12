@@ -12,8 +12,8 @@ android {
         applicationId = "com.presostatoai.mouthfill"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.8.0.9"
+        versionCode = 2026121207
+        versionName = "2026.12.12.7"
     }
 
     buildTypes {

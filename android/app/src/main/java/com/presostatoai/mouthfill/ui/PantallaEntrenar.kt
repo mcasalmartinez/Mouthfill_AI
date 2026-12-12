@@ -28,7 +28,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
@@ -115,13 +124,13 @@ fun PantallaEntrenar(vm: AppViewModel, onConectar: () -> Unit, onIrCalibrar: () 
                     .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Cabecera("Mouthfill", "Presión constante", vm, onConectar)
+                Cabecera("MouthfillAI", "v${versionApp(LocalContext.current)}", vm, onConectar)
                 if (!vm.calibrado) AvisoCalibrar(onIrCalibrar)
                 Dial(vm, p, estado, Modifier.fillMaxWidth().then(dobleToque(1)))
                 Tarjeta(Modifier.then(dobleToque(2)), 14.dp) {
                     PanelGrafica(vm, Modifier.fillMaxWidth(), 140.dp)
                 }
-                if (vm.fase == Fase.Terminado) vm.ultimaSesion?.let { ResultadoSesion(it) }
+                if (vm.fase == Fase.Terminado) vm.ultimaSesion?.let { ResultadoSesion(it, vm.serieUltima, vm.escalaMax) }
                 else Configuracion(vm)
                 Spacer(Modifier.height(4.dp))
             }
@@ -137,6 +146,51 @@ fun PantallaEntrenar(vm: AppViewModel, onConectar: () -> Unit, onIrCalibrar: () 
                 else -> BarraInicio(vm, onConectar)
             }
         }
+    }
+}
+
+/** Versión de la app (versionName del build) */
+fun versionApp(ctx: android.content.Context): String =
+    try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?" } catch (_: Exception) { "?" }
+
+/** Pulso: el valor arriba y debajo el corazón, que late en cada pulso detectado (esquina superior izquierda del dial) */
+@Composable
+private fun PulsoDial(vm: AppViewModel, esc: Float, modifier: Modifier) {
+    val escala = remember { Animatable(1f) }
+    LaunchedEffect(vm.latidoTick) {
+        if (vm.latidoTick > 0) {
+            escala.animateTo(1.5f, tween(70))
+            escala.animateTo(1f, tween(190))
+        }
+    }
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            vm.pulso?.toString() ?: "—",
+            color = if (vm.pulso != null) C.Texto else C.Tenue,
+            fontSize = (34 * esc).sp, fontWeight = FontWeight.Light, lineHeight = (36 * esc).sp,
+        )
+        Icon(
+            Icons.Rounded.Favorite, null,
+            tint = if (vm.pulso != null) C.Alto else C.Tenue.copy(alpha = 0.6f),
+            modifier = Modifier.size((26 * esc).dp).graphicsLayer { scaleX = escala.value; scaleY = escala.value },
+        )
+    }
+}
+
+/** SpO2: el valor arriba y debajo la gota (esquina superior derecha del dial) */
+@Composable
+private fun SpO2Dial(vm: AppViewModel, esc: Float, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            vm.spo2?.let { "%.0f".format(it) } ?: "—",
+            color = if (vm.spo2 != null) C.Texto else C.Tenue,
+            fontSize = (34 * esc).sp, fontWeight = FontWeight.Light, lineHeight = (36 * esc).sp,
+        )
+        Icon(
+            Icons.Rounded.WaterDrop, null,
+            tint = if (vm.spo2 != null) C.Acento else C.Tenue.copy(alpha = 0.6f),
+            modifier = Modifier.size((26 * esc).dp),
+        )
     }
 }
 
@@ -168,8 +222,13 @@ private fun Dial(vm: AppViewModel, p: Float?, estado: Estado, modifier: Modifier
             else -> Tipo.Cifra
         }
         val separacion = if (h < 330.dp) 4.dp else 12.dp
+        val esc = when { h < 330.dp -> 0.8f; h > 520.dp -> 1.3f; else -> 1f }   // tamaño de pulso y SpO2
         Box(Modifier.aspectRatio(1.04f), contentAlignment = Alignment.Center) {
             Manometro(p, vm.zonaMinEf, vm.zonaMaxEf, vm.escalaMax, estado, Modifier.fillMaxSize())
+            if (vm.vitalesDisponible) {
+                PulsoDial(vm, esc, Modifier.align(Alignment.TopStart).padding(start = (14 * esc).dp, top = (2 * esc).dp))
+                SpO2Dial(vm, esc, Modifier.align(Alignment.TopEnd).padding(end = (14 * esc).dp, top = (2 * esc).dp))
+            }
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.offset(y = (-6).dp)) {
                 Text(
                     p?.let { "%.1f".format(if (it > -0.5f && it < 0.05f) 0f else it) } ?: "––",
@@ -468,7 +527,7 @@ private fun BarraInicio(vm: AppViewModel, onConectar: () -> Unit) {
 }
 
 @Composable
-fun ResultadoSesion(s: Sesion) {
+fun ResultadoSesion(s: Sesion, serie: List<com.presostatoai.mouthfill.PuntoSes> = emptyList(), escala: Float = 40f) {
     Tarjeta {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Etiqueta("Resultado")
@@ -502,6 +561,10 @@ fun ResultadoSesion(s: Sesion) {
                 Dato("Media mbar", "%.1f".format(s.media))
                 Dato("Estabilidad ±", "%.1f".format(s.desv))
                 Dato("Máx mbar", "%.1f".format(s.reps.maxOf { it.max }))
+            }
+            if (serie.size > 5) {
+                GraficaSesion(serie, escala, Modifier.fillMaxWidth().height(110.dp))
+                BarraTiempo(serie)
             }
             if (s.reps.size > 1) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -30,6 +30,8 @@ data class Ajustes(
     val factor: Double? = null,      // mbar por cuenta
     val invertir: Boolean = false,
     val calibInfo: String = "",
+    val suavizadoVitales: Int = 4,   // segundos de media para pulso y SpO2
+    val spo2Offset: Float = 0f,      // ajuste de SpO2 (puntos %) calibrado contra un oxímetro de referencia
 )
 
 class Prefs(ctx: Context) {
@@ -57,6 +59,8 @@ class Prefs(ctx: Context) {
             factor = sp.getString("factor", null)?.toDoubleOrNull(),
             invertir = sp.getBoolean("invertir", d.invertir),
             calibInfo = sp.getString("calibInfo", "") ?: "",
+            spo2Offset = sp.getFloat("spo2Offset", d.spo2Offset),
+            suavizadoVitales = sp.getInt("suavizadoVitales", d.suavizadoVitales),
         )
     }
 
@@ -81,6 +85,8 @@ class Prefs(ctx: Context) {
             .putString("factor", a.factor?.toString())
             .putBoolean("invertir", a.invertir)
             .putString("calibInfo", a.calibInfo)
+            .putFloat("spo2Offset", a.spo2Offset)
+            .putInt("suavizadoVitales", a.suavizadoVitales)
             .apply()
     }
 }

@@ -3,20 +3,3 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
-
-# Android / Gradle
-android/.gradle/
-android/build/
-android/app/build/
-android/local.properties
-android/.idea/
-*.iml
-.idea/
-.kotlin/
-
-# APK compiladas (se generan con gradlew assembleDebug)
-*.apk
-
-# Temporales
-*.log
-*.tmp

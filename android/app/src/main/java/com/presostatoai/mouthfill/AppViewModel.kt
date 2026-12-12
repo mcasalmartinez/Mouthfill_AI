@@ -29,9 +29,13 @@ import java.util.Locale
 import java.util.Random
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 data class Punto(val t: Long, val v: Float, val zmin: Float, val zmax: Float)
+
+/** Muestra de la sesión completa; cuenta=false en la gracia / recarga (no puntúa) */
+data class PuntoSes(val t: Long, val v: Float, val zmin: Float, val zmax: Float, val cuenta: Boolean, val hr: Int = 0)
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -85,6 +89,57 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val ventana = ArrayDeque<Int>()
     private val marcas = ArrayDeque<Long>()
     private var ultimaLectura = 0L
+
+    // ---------------- Pulso y SpO2 (MAX30102) ----------------
+    var vitalesDisponible by mutableStateOf(false); private set  // la placa envía pulso/SpO2
+    var dedoPuesto by mutableStateOf(false); private set
+    var pulso by mutableStateOf<Int?>(null); private set          // lpm
+    /** SpO2 sin ajuste de calibración (%) */
+    var spo2Sin by mutableStateOf<Float?>(null); private set
+    /** SpO2 con el ajuste de calibración aplicado (%) */
+    val spo2: Float? get() = spo2Sin?.let { (it + ajustes.spo2Offset).coerceIn(0f, 100f) }
+    /** Sube en cada latido detectado: la interfaz hace parpadear el corazón */
+    var latidoTick by mutableIntStateOf(0); private set
+    private var ultimoLatidoPlaca = -1
+    // Medias móviles por tiempo (segundos configurables en Ajustes → Pulso y SpO₂)
+    private val ventanaR = ArrayDeque<Pair<Long, Double>>()
+    private val ventanaHr = ArrayDeque<Pair<Long, Int>>()
+    private var ultimoVital = 0L
+
+    /** Fórmula empírica habitual de los MAX3010x: SpO2 a partir de R = (AC/DC rojo)/(AC/DC infrarrojo) */
+    private fun spo2DeR(r: Double) = (-45.060 * r * r + 30.354 * r + 94.845).coerceIn(0.0, 100.0)
+
+    private fun onVitales(hr: Int, r1000: Int, flags: Int, latidos: Int = -1) {
+        if (latidos >= 0) {
+            if (ultimoLatidoPlaca >= 0 && latidos != ultimoLatidoPlaca) latidoTick++
+            ultimoLatidoPlaca = latidos
+        }
+        ultimoVital = SystemClock.elapsedRealtime()
+        vitalesDisponible = true
+        dedoPuesto = flags and 1 != 0
+        val ahora = ultimoVital
+        val ms = ajustes.suavizadoVitales.coerceIn(1, 20) * 1000L
+        if (flags and 2 != 0 && hr in 30..220) ventanaHr.addLast(ahora to hr) else ventanaHr.clear()
+        while (ventanaHr.isNotEmpty() && ahora - ventanaHr.first().first > ms) ventanaHr.removeFirst()
+        pulso = if (ventanaHr.isEmpty()) null else ventanaHr.map { it.second }.average().roundToInt()
+        if (flags and 4 != 0 && r1000 > 0) ventanaR.addLast(ahora to r1000 / 1000.0) else ventanaR.clear()
+        while (ventanaR.isNotEmpty() && ahora - ventanaR.first().first > ms) ventanaR.removeFirst()
+        spo2Sin = if (ventanaR.isEmpty()) null else spo2DeR(ventanaR.map { it.second }.average()).toFloat()
+    }
+
+    private fun limpiarVitales() {
+        dedoPuesto = false; pulso = null; spo2Sin = null; ventanaR.clear(); ventanaHr.clear(); ultimoLatidoPlaca = -1
+    }
+
+    /** Ajusta el SpO2 para que coincida con el valor de un oxímetro de referencia */
+    fun calibrarSpO2(referencia: Float): Boolean {
+        val medido = spo2Sin ?: return false
+        if (referencia !in 50f..100f) return false
+        actualizar { it.copy(spo2Offset = referencia - medido) }
+        return true
+    }
+
+    fun restablecerSpO2() = actualizar { it.copy(spo2Offset = 0f) }
 
     val grafica = ArrayDeque<Punto>()
     var versionGrafica by mutableIntStateOf(0); private set
@@ -228,6 +283,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var mejorRachaMs by mutableLongStateOf(0L); private set
     val repsHechas = mutableStateListOf<RepStats>()
     var ultimaSesion by mutableStateOf<Sesion?>(null); private set
+    private val serieEnCurso = ArrayList<PuntoSes>()
+    var serieUltima by mutableStateOf<List<PuntoSes>>(emptyList()); private set
 
     private var faseInicio = 0L
     private var acum = Acumulador()
@@ -242,6 +299,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun iniciar() {
         if (!calibrado || enCurso) return
         repsHechas.clear()
+        serieEnCurso.clear()
+        serieUltima = emptyList()
         repActual = 0
         mejorRachaMs = 0
         ultimaSesion = null
@@ -263,6 +322,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun nuevo() {
         fase = Fase.Parado
         ultimaSesion = null
+        serieUltima = emptyList()
         refrescarZona()
     }
 
@@ -327,6 +387,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (repsHechas.isNotEmpty()) {
             val s = Sesion(System.currentTimeMillis(), modo, ajustes.zonaMin, ajustes.zonaMax, repsHechas.toList())
             ultimaSesion = s
+            serieUltima = serieEnCurso.toList()
             historial.add(0, s)
             almacen.guardar(historial)
         }
@@ -334,6 +395,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun muestraEntrenamiento(p: Float, ahora: Long) {
+        if (fase == Fase.Aguanta && modo != Modo.Visor &&
+            (serieEnCurso.isEmpty() || ahora - serieEnCurso.last().t >= 200) && serieEnCurso.size < 20_000
+        ) serieEnCurso.add(PuntoSes(ahora, p, zonaMinEf, zonaMaxEf, !enGracia, pulso ?: 0))
         if (fase != Fase.Aguanta || enGracia) return
         val dentro = estado(p) == Estado.EnZona
         acum.add(p, dentro)
@@ -397,15 +461,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         hayDatos = false
         tarado = false
         grafica.clear()
+        vitalesDisponible = ajustes.demo
+        limpiarVitales()
         if (ajustes.demo) {
             ble.desconectar()
             demo = viewModelScope.launch {
                 var t = 0.0
+                var n = 0
+                var proximoLatido = 0.0
                 tarar()
                 while (isActive) {
                     delay(50)
                     t += 0.05
+                    n++
                     val p = presionDemo(t)
+                    val hrDemo = (66 + 4 * sin(t * 0.3) + azar.nextGaussian()).toInt()
+                    if (n % 10 == 0) onVitales(hrDemo, (560 + azar.nextGaussian() * 15).toInt(), 7)
+                    if (t >= proximoLatido) { latidoTick++; proximoLatido = t + 60.0 / hrDemo }
                     onLectura((DEMO_BASE + p / DEMO_FACTOR + azar.nextGaussian() * 60).toInt())
                 }
             }
@@ -441,10 +513,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 hayDatos = false
                 if (ajustes.taraAuto || !tarado) tarar()
             }
-            if (e == Ble.Estado.Desconectado) hayDatos = false
+            if (e == Ble.Estado.Desconectado) { hayDatos = false; vitalesDisponible = false; limpiarVitales() }
         }
         ble.onLectura = { raw -> if (!ajustes.demo) onLectura(raw) }
+        ble.onVitales = { hr, r, f, l -> if (!ajustes.demo) onVitales(hr, r, f, l) }
         if (ajustes.demo) aplicarDemo()
+        // Si la placa deja de enviar pulso/SpO2, vaciar los valores
+        viewModelScope.launch {
+            while (isActive) {
+                delay(1000)
+                if (!ajustes.demo && vitalesDisponible && SystemClock.elapsedRealtime() - ultimoVital > 3000) {
+                    limpiarVitales()
+                }
+            }
+        }
 
         // Vigilante: si dejan de llegar datos, se marca "sin datos"
         viewModelScope.launch {

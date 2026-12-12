@@ -207,7 +207,7 @@ private fun NumeroPaso(n: Int, hecho: Boolean) {
 }
 
 @Composable
-private fun Campo(valor: String, onCambio: (String) -> Unit, etiqueta: String, modifier: Modifier) {
+internal fun Campo(valor: String, onCambio: (String) -> Unit, etiqueta: String, modifier: Modifier) {
     OutlinedTextField(
         value = valor,
         onValueChange = { nuevo -> onCambio(nuevo.filter { it.isDigit() || it == '.' || it == ',' || it == '-' }) },
